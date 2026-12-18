@@ -65,8 +65,19 @@ create table public.productos (
   activo boolean not null default true,
   -- Ruta del archivo dentro del bucket `productos` de Supabase Storage.
   imagen text,
+  -- Cómo se vende: "Unidad", "Pack de 12", "Resma de 500"...
+  unidad_venta text not null default 'Unidad' check (char_length(unidad_venta) between 1 and 50),
+  -- Tamaño o formato en texto libre: "Carta", "Oficio", "100 hojas", "Punta fina"...
+  formato text check (char_length(formato) <= 100),
+  -- Lo que le cuesta el producto a la tienda. Solo lo ve el administrador.
+  precio_costo integer check (precio_costo >= 0),
+  -- Precio rebajado; si existe, es el que se cobra. Debe ser menor que el precio normal.
+  precio_oferta integer check (precio_oferta >= 0),
+  -- Bajo esta cantidad, el producto aparece con "stock bajo" en el panel.
+  stock_minimo integer not null default 10 check (stock_minimo between 0 and 1000000),
   creado_en timestamptz not null default now(),
-  actualizado_en timestamptz not null default now()
+  actualizado_en timestamptz not null default now(),
+  constraint productos_oferta_menor_check check (precio_oferta < precio)
 );
 create index productos_categoria_idx on public.productos (categoria_id);
 create index productos_familia_idx on public.productos (familia_id);

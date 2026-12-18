@@ -6,6 +6,7 @@ import { isEmail, isPhone, isStrongPassword, PASSWORD_RULE } from '../validation
 import { checkThrottle, clearThrottle, registerFailure } from '../throttle.js';
 import { orderTemplate, sendMail } from '../mail.js';
 import { imageUrl } from '../uploads.js';
+import { PRECIO_VENTA } from './catalog.js';
 import { getSettings } from './settings.js';
 
 export const accountRouter = Router();
@@ -135,7 +136,8 @@ accountRouter.post('/orders', async (req, res) => {
   const { orderId, total, items } = await transaction(async (client) => {
     // Bloquear los productos para que dos compras simultáneas no vendan el mismo stock.
     const items = await all(
-      `SELECT p.id, p.nombre, p.precio, p.stock, p.activo, c.cantidad
+      // El precio que se cobra es el de oferta si el producto tiene uno.
+      `SELECT p.id, p.nombre, ${PRECIO_VENTA} AS precio, p.stock, p.activo, c.cantidad
        FROM carrito_items c JOIN productos p ON c.producto_id = p.id
        WHERE c.cliente_id = $1 ORDER BY p.id FOR UPDATE OF p`,
       [uid],

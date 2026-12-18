@@ -26,6 +26,7 @@ public/              Archivos que sirve Node
 database/
   schema.sql         Esquema PostgreSQL (tablas, restricciones, RLS)
   supabase.sql       Permisos y bucket de imágenes (solo Supabase)
+  migraciones/       Cambios para una base que ya existe (ejecutar en orden)
 ```
 
 ## Requisitos
@@ -44,6 +45,7 @@ database/
    - `SUPABASE_URL` y `SUPABASE_SECRET_KEY` (Settings → API Keys → clave secreta `sb_secret_...`).
    - `SESSION_SECRET`: una cadena aleatoria larga.
 3. Base de datos (solo en un proyecto nuevo): en el **SQL Editor** de Supabase ejecuta `database/schema.sql` y luego `database/supabase.sql`.
+   Si la base ya existía, no ejecutes `schema.sql`: aplica en orden los archivos de `database/migraciones/` que aún no hayas aplicado.
 4. Compila y arranca:
    ```bash
    npm run build

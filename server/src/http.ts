@@ -33,6 +33,11 @@ export function send(res: Response, data: unknown, status = 200) {
 type Body = Record<string, unknown>;
 const body = (req: Request): Body => (req.body && typeof req.body === 'object' ? (req.body as Body) : {});
 
+/** Si el cuerpo trae el campo (aunque venga vacío). Sirve para distinguir "no lo enviaron" de "lo borraron". */
+export function has(req: Request, key: string): boolean {
+  return Object.hasOwn(body(req), key);
+}
+
 /** Texto recortado; se guarda tal cual y React lo escapa al mostrarlo. */
 export function str(req: Request, key: string): string {
   const value = body(req)[key];

@@ -3,12 +3,13 @@ import { all, exec, one, value } from '../db.js';
 import { HttpError, idParam, int, send } from '../http.js';
 import { requireUser, userId } from '../auth.js';
 import { imageUrl } from '../uploads.js';
+import { PRECIO_VENTA } from './catalog.js';
 
 export const cartRouter = Router();
 
 export async function cartFor(clienteId: number) {
   const rows = await all(
-    `SELECT p.id, p.nombre, p.precio, p.imagen, p.stock, p.activo, c.cantidad
+    `SELECT p.id, p.nombre, ${PRECIO_VENTA} AS precio, p.imagen, p.stock, p.activo, c.cantidad
      FROM carrito_items c JOIN productos p ON c.producto_id = p.id
      WHERE c.cliente_id = $1 ORDER BY c.agregado_en, p.id`,
     [clienteId],
