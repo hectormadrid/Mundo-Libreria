@@ -27,7 +27,7 @@ dashboardRouter.get('/counts', async (_req, res) => {
       SELECT
         (SELECT count(*) FROM pedidos WHERE estado = 'pendiente') AS "pedidosPendientes",
         (SELECT count(*) FROM pedidos WHERE estado = 'pagado') AS "porEnviar",
-        (SELECT count(*) FROM productos WHERE activo AND stock < 10) AS "stockBajo"`),
+        (SELECT count(*) FROM productos WHERE activo AND stock < stock_minimo) AS "stockBajo"`),
   );
 });
 
@@ -105,8 +105,10 @@ dashboardRouter.get('/dashboard', async (req, res) => {
         (SELECT coalesce(sum(total), 0) FROM pedidos WHERE estado = 'pendiente') AS "montoPorConfirmar",
         (SELECT count(*) FROM pedidos WHERE estado = 'pagado') AS "porEnviar",
         (SELECT count(*) FROM productos WHERE activo AND stock = 0) AS "sinStock",
-        (SELECT count(*) FROM productos WHERE activo AND stock BETWEEN 1 AND 9) AS "stockBajo"`),
-    all(`SELECT id, nombre, stock, imagen FROM productos WHERE activo AND stock < 10 ORDER BY stock, nombre LIMIT 8`),
+        (SELECT count(*) FROM productos WHERE activo AND stock > 0 AND stock < stock_minimo) AS "stockBajo"`),
+    // Cada producto tiene su propio stock mínimo (por defecto 10, igual que el umbral fijo de antes).
+    all(`SELECT id, nombre, stock, stock_minimo AS "stockMinimo", imagen FROM productos
+         WHERE activo AND stock < stock_minimo ORDER BY stock, nombre LIMIT 8`),
     all(
       `SELECT p.id, p.total, p.estado, p.creado_en, p.metodo_pago, c.nombre AS cliente
        FROM pedidos p JOIN clientes c ON c.id = p.cliente_id

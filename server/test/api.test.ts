@@ -542,4 +542,88 @@ describe('panel de administración', () => {
     assert.equal((await nuevo.delete(`/api/admin/admins/${created.body.data.id}`)).status, 409, 'no puede eliminarse a sí mismo');
     assert.equal((await admin.delete(`/api/admin/admins/${created.body.data.id}`)).status, 200);
   });
+
+  test('campos de librería: unidad de venta, formato, costo, oferta y stock mínimo', async () => {
+    const admin = await loggedAdmin();
+    const form = (extra: Record<string, string> = {}) => {
+      const f = new FormData();
+      Object.entries({ nombre: 'Plumón pizarra', precio: '1500', stock: '5', idCategoria: '1', idFamilia: '1', estado: 'activo', ...extra }).forEach(
+        ([k, v]) => f.append(k, v),
+      );
+      return f;
+    };
+    const nuevos = { unidadVenta: 'Pack de 12', formato: 'Punta fina', precioCosto: '900', precioOferta: '1200', stockMinimo: '3' };
+
+    // Sin los campos nuevos, el producto queda con los valores por defecto.
+    const simple = (await admin.post('/api/admin/products', form({ nombre: 'Goma de borrar' }))).body.data;
+    assert.equal(simple.unidadVenta, 'Unidad');
+    assert.equal(simple.formato, null);
+    assert.equal(simple.precioCosto, null);
+    assert.equal(simple.precioOferta, null);
+    assert.equal(simple.stockMinimo, 10);
+
+    // Validaciones.
+    assert.equal((await admin.post('/api/admin/products', form({ ...nuevos, precioOferta: '1500' }))).status, 400, 'oferta igual al precio');
+    assert.equal((await admin.post('/api/admin/products', form({ ...nuevos, precioOferta: '1200.5' }))).status, 400);
+    assert.equal((await admin.post('/api/admin/products', form({ ...nuevos, precioCosto: '-1' }))).status, 400);
+    assert.equal((await admin.post('/api/admin/products', form({ ...nuevos, stockMinimo: 'diez' }))).status, 400);
+    assert.equal((await admin.post('/api/admin/products', form({ ...nuevos, unidadVenta: 'x'.repeat(51) }))).status, 400);
+    assert.equal((await admin.post('/api/admin/products', form({ ...nuevos, formato: 'x'.repeat(101) }))).status, 400);
+
+    const created = await admin.post('/api/admin/products', form(nuevos));
+    assert.equal(created.status, 201, created.text);
+    const p = created.body.data;
+    assert.deepEqual(
+      [p.unidadVenta, p.formato, p.precioCosto, p.precioOferta, p.stockMinimo, p.stockBajo],
+      ['Pack de 12', 'Punta fina', 900, 1200, 3, false],
+    );
+
+    // La tienda muestra el precio de oferta y el normal, pero nunca el costo.
+    const anon = new Client(base);
+    const detalle = (await anon.get(`/api/products/${p.id}`)).body.data;
+    assert.deepEqual(
+      [detalle.precio, detalle.precioAnterior, detalle.enOferta, detalle.unidadVenta, detalle.formato],
+      [1200, 1500, true, 'Pack de 12', 'Punta fina'],
+    );
+    const lista = (await anon.get('/api/products?q=punta%20fina')).body.data.items;
+    assert.equal(lista.length, 1, 'la búsqueda también mira el formato');
+    for (const publico of [detalle, lista[0], ...detalle.similares]) {
+      assert.ok(!('precioCosto' in publico) && !('precio_costo' in publico), 'el costo no sale en la tienda');
+    }
+    assert.equal((await anon.get('/api/products?precio_max=1300&q=plum')).body.data.total, 1, 'el filtro de precio usa el de oferta');
+
+    // Un formulario que no envía los campos nuevos no los borra.
+    const editado = (await admin.post(`/api/admin/products/${p.id}`, form({ nombre: 'Plumón pizarra azul' }))).body.data;
+    assert.deepEqual(
+      [editado.nombre, editado.unidadVenta, editado.formato, editado.precioCosto, editado.precioOferta, editado.stockMinimo],
+      ['Plumón pizarra azul', 'Pack de 12', 'Punta fina', 900, 1200, 3],
+    );
+    assert.equal((await admin.post(`/api/admin/products/${p.id}`, form({ precio: '1000' }))).status, 400, 'la oferta guardada ya no sería menor');
+
+    // El carrito y la compra cobran el precio de oferta.
+    const comprador = await new Client(base).start();
+    const cuenta = { ...NEW_USER, rut: '22.222.222-2', correo: 'oferta@test.cl' };
+    assert.equal((await comprador.post('/api/auth/register', cuenta)).status, 201);
+    await comprador.post('/api/auth/login', { correo: cuenta.correo, password: cuenta.password });
+    const carrito = (await comprador.post('/api/cart/items', { productId: p.id, cantidad: 2 })).body.data;
+    assert.equal(carrito.total, 2400);
+    const pedido = await comprador.post('/api/orders', { nombre: 'Ana', correo: cuenta.correo, metodoPago: 'tarjeta' });
+    assert.equal(pedido.status, 201, pedido.text);
+    const compra = (await comprador.get(`/api/orders/${pedido.body.data.id}`)).body.data;
+    assert.equal(compra.total, 2400);
+    assert.equal(compra.items[0].precio, 1200);
+
+    // Quedan 3 en stock: con stock mínimo 3 aún no está bajo; con 4, sí.
+    assert.equal((await admin.get('/api/admin/products')).body.data.find((x: { id: number }) => x.id === p.id).stockBajo, false);
+    const conMinimo4 = (await admin.post(`/api/admin/products/${p.id}`, form({ stock: '3', stockMinimo: '4' }))).body.data;
+    assert.equal(conMinimo4.stockBajo, true);
+    const dashboard = (await admin.get('/api/admin/dashboard?dias=30')).body.data;
+    assert.ok(dashboard.stockCritico.some((x: { id: number; stockMinimo: number }) => x.id === p.id && x.stockMinimo === 4));
+
+    // Dejar la oferta vacía la quita.
+    const sinOferta = (await admin.post(`/api/admin/products/${p.id}`, form({ stock: '3', precioOferta: '' }))).body.data;
+    assert.equal(sinOferta.precioOferta, null);
+    const normal = (await anon.get(`/api/products/${p.id}`)).body.data;
+    assert.deepEqual([normal.precio, normal.precioAnterior, normal.enOferta], [1500, null, false]);
+  });
 });

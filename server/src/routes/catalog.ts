@@ -6,12 +6,28 @@ import { imageUrl } from '../uploads.js';
 export const catalogRouter = Router();
 const PAGE_SIZE = 12;
 
+/** Precio que paga el cliente: el de oferta si existe, si no el normal. */
+export const PRECIO_VENTA = 'coalesce(p.precio_oferta, p.precio)';
+
+/**
+ * Columnas de producto que puede ver la tienda. El precio de costo NO va aquí:
+ * es solo para el panel de administración.
+ */
+const PUBLIC_COLUMNS = `p.id, p.nombre, p.imagen, p.precio, p.precio_oferta, p.descripcion, p.stock, p.marca, p.color,
+                        p.unidad_venta, p.formato, p.creado_en`;
+
 export function formatProduct(p: Row) {
+  const enOferta = p.precio_oferta !== null && p.precio_oferta !== undefined;
   return {
     id: p.id,
     nombre: p.nombre,
     descripcion: p.descripcion ?? '',
-    precio: p.precio,
+    // `precio` es siempre lo que se cobra; con oferta, `precioAnterior` es el precio normal (para mostrarlo tachado).
+    precio: enOferta ? p.precio_oferta : p.precio,
+    precioAnterior: enOferta ? p.precio : null,
+    enOferta,
+    unidadVenta: p.unidad_venta ?? 'Unidad',
+    formato: p.formato ?? null,
     stock: p.stock ?? 0,
     imagen: imageUrl(p.imagen),
     marca: p.marca ?? null,
@@ -43,8 +59,8 @@ const SOLD = `(SELECT coalesce(sum(i.cantidad), 0) FROM pedido_items i JOIN pedi
 const ORDERS: Record<string, string> = {
   recientes: 'p.id DESC',
   populares: `${SOLD} DESC, p.id DESC`,
-  precio_asc: 'p.precio ASC, p.id DESC',
-  precio_desc: 'p.precio DESC, p.id DESC',
+  precio_asc: `${PRECIO_VENTA} ASC, p.id DESC`,
+  precio_desc: `${PRECIO_VENTA} DESC, p.id DESC`,
   nombre: 'p.nombre ASC, p.id DESC',
 };
 
@@ -75,16 +91,16 @@ catalogRouter.get('/products', async (req, res) => {
   const q = queryStr(req, 'q');
   if (q) {
     const p = param(likePattern(q));
-    conditions.push(`(p.nombre ILIKE ${p} OR p.descripcion ILIKE ${p} OR p.marca ILIKE ${p})`);
+    conditions.push(`(p.nombre ILIKE ${p} OR p.descripcion ILIKE ${p} OR p.marca ILIKE ${p} OR p.formato ILIKE ${p})`);
   }
   const categoria = queryStr(req, 'categoria');
   if (categoria) conditions.push(`lower(c.nombre) = lower(${param(categoria)})`);
   const familia = Number(queryStr(req, 'familia')) || 0;
   if (familia > 0) conditions.push(`p.familia_id = ${param(familia)}`);
   const precioMin = Number(queryStr(req, 'precio_min')) || 0;
-  if (precioMin > 0) conditions.push(`p.precio >= ${param(precioMin)}`);
+  if (precioMin > 0) conditions.push(`${PRECIO_VENTA} >= ${param(precioMin)}`);
   const precioMax = Number(queryStr(req, 'precio_max')) || 0;
-  if (precioMax > 0) conditions.push(`p.precio <= ${param(precioMax)}`);
+  if (precioMax > 0) conditions.push(`${PRECIO_VENTA} <= ${param(precioMax)}`);
 
   const from = ` FROM productos p LEFT JOIN categorias c ON p.categoria_id = c.id WHERE ${conditions.join(' AND ')}`;
   const total = Number(await value(`SELECT count(*)${from}`, params));
@@ -94,7 +110,7 @@ catalogRouter.get('/products', async (req, res) => {
   const order = Object.hasOwn(ORDERS, orden) ? ORDERS[orden] : ORDERS.recientes;
 
   const rows = await all(
-    `SELECT p.id, p.nombre, p.imagen, p.precio, p.descripcion, p.stock, p.marca, p.color, p.creado_en, c.nombre AS categoria${from}
+    `SELECT ${PUBLIC_COLUMNS}, c.nombre AS categoria${from}
      ORDER BY ${order} LIMIT ${param(pageSize)} OFFSET ${param((page - 1) * pageSize)}`,
     params,
   );
@@ -110,7 +126,7 @@ catalogRouter.get('/products', async (req, res) => {
 catalogRouter.get('/products/:id', async (req, res) => {
   const id = idParam(req);
   const product = await one(
-    `SELECT p.*, c.nombre AS categoria, f.nombre AS familia
+    `SELECT ${PUBLIC_COLUMNS}, p.categoria_id, p.familia_id, c.nombre AS categoria, f.nombre AS familia
      FROM productos p
      LEFT JOIN categorias c ON p.categoria_id = c.id
      LEFT JOIN familias f ON p.familia_id = f.id
@@ -121,7 +137,7 @@ catalogRouter.get('/products/:id', async (req, res) => {
 
   // Primero los de la misma familia, luego el resto de la categoría.
   const similares = await all(
-    `SELECT p.id, p.nombre, p.imagen, p.precio, p.descripcion, p.stock, p.marca, p.creado_en, c.nombre AS categoria
+    `SELECT ${PUBLIC_COLUMNS}, c.nombre AS categoria
      FROM productos p
      LEFT JOIN categorias c ON p.categoria_id = c.id
      WHERE p.activo AND p.stock > 0 AND p.id <> $1

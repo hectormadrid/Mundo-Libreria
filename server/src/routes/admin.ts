@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router, type Request } from 'express';
 import { all, exec, one, transaction, value, type Row } from '../db.js';
-import { float, frontendUrl, HttpError, idParam, int, nullableStr, positiveInt, rawString, send, str } from '../http.js';
+import { float, frontendUrl, has, HttpError, idParam, int, nullableStr, positiveInt, rawString, send, str } from '../http.js';
 import { orderStatusTemplate, sendMail } from '../mail.js';
 import { hashPassword, requireAdmin } from '../auth.js';
 import { isEmail, isPhone, isRut, isStrongPassword, PASSWORD_RULE } from '../validation.js';
@@ -31,6 +31,7 @@ adminRouter.put('/settings', async (req, res) => {
 const PRODUCT_SELECT = `
   SELECT p.id, p.nombre, p.codigo_barras, p.imagen, p.precio, p.descripcion, p.marca, p.color,
          p.stock, p.activo, p.creado_en, p.categoria_id, c.nombre AS categoria,
+         p.unidad_venta, p.formato, p.precio_costo, p.precio_oferta, p.stock_minimo,
          p.familia_id, f.nombre AS familia,
          (SELECT coalesce(sum(i.cantidad), 0) FROM pedido_items i JOIN pedidos pe ON pe.id = i.pedido_id
            WHERE i.producto_id = p.id AND pe.estado <> 'cancelado') AS vendidos
@@ -48,7 +49,14 @@ function formatAdminProduct(p: Row) {
     descripcion: p.descripcion,
     marca: p.marca,
     color: p.color,
+    unidadVenta: p.unidad_venta,
+    formato: p.formato,
+    // Solo el panel de administración ve el costo; las rutas de la tienda nunca lo envían.
+    precioCosto: p.precio_costo,
+    precioOferta: p.precio_oferta,
     stock: p.stock,
+    stockMinimo: p.stock_minimo,
+    stockBajo: p.stock < p.stock_minimo,
     estado: p.activo ? 'activo' : 'inactivo',
     fechaCreacion: p.creado_en,
     idCategoria: p.categoria_id,
@@ -63,7 +71,27 @@ async function findProduct(id: number) {
   return formatAdminProduct((await one(`${PRODUCT_SELECT} WHERE p.id = $1`, [id]))!);
 }
 
-async function validatedProduct(req: Request) {
+const UNIDAD_VENTA_POR_DEFECTO = 'Unidad';
+const STOCK_MINIMO_POR_DEFECTO = 10;
+
+/**
+ * Precio opcional (costo u oferta): `undefined` si el campo no vino, `null` si vino vacío
+ * (para quitarlo) o un entero de pesos >= 0.
+ */
+function optionalPesos(req: Request, key: string, label: string): number | null | undefined {
+  if (!has(req, key)) return undefined;
+  if (str(req, key) === '') return null;
+  const value = int(req, key);
+  if (value === null || value < 0) throw HttpError.badRequest(`El ${label} debe ser un número entero de pesos, mayor o igual a 0.`);
+  return value;
+}
+
+/**
+ * Lee y valida el producto del formulario.
+ * Al editar (`actual`), los campos nuevos que el formulario no envía se mantienen como estaban:
+ * así un formulario antiguo no borra la oferta, el costo ni el stock mínimo.
+ */
+async function validatedProduct(req: Request, actual?: Row) {
   const nombre = str(req, 'nombre');
   const precio = float(req, 'precio');
   const stock = int(req, 'stock');
@@ -89,7 +117,48 @@ async function validatedProduct(req: Request) {
   }
   if (!['activo', 'inactivo'].includes(estado)) throw HttpError.badRequest('Estado no válido.');
 
-  return { nombre, codigoBarras, precio, stock, descripcion: str(req, 'descripcion'), marca, color, idCategoria, idFamilia, activo: estado === 'activo' };
+  const unidadVenta = has(req, 'unidadVenta')
+    ? str(req, 'unidadVenta') || UNIDAD_VENTA_POR_DEFECTO
+    : (actual?.unidad_venta ?? UNIDAD_VENTA_POR_DEFECTO);
+  if (unidadVenta.length > 50) throw HttpError.badRequest('La unidad de venta no puede superar los 50 caracteres.');
+
+  const formato: string | null = has(req, 'formato') ? nullableStr(req, 'formato') : (actual?.formato ?? null);
+  if ((formato?.length ?? 0) > 100) throw HttpError.badRequest('El tamaño o formato no puede superar los 100 caracteres.');
+
+  const costo = optionalPesos(req, 'precioCosto', 'precio de costo');
+  const precioCosto: number | null = costo !== undefined ? costo : (actual?.precio_costo ?? null);
+
+  const oferta = optionalPesos(req, 'precioOferta', 'precio de oferta');
+  const precioOferta: number | null = oferta !== undefined ? oferta : (actual?.precio_oferta ?? null);
+  if (precioOferta !== null && precioOferta >= precio) {
+    throw HttpError.badRequest('El precio de oferta debe ser menor que el precio normal. Para quitar la oferta, deja el campo vacío.');
+  }
+
+  let stockMinimo: number = actual?.stock_minimo ?? STOCK_MINIMO_POR_DEFECTO;
+  if (has(req, 'stockMinimo')) {
+    const raw = int(req, 'stockMinimo');
+    if (str(req, 'stockMinimo') === '') stockMinimo = STOCK_MINIMO_POR_DEFECTO;
+    else if (raw === null || raw < 0 || raw > 1_000_000) throw HttpError.badRequest('El stock mínimo debe ser un número entero entre 0 y 1.000.000.');
+    else stockMinimo = raw;
+  }
+
+  return {
+    nombre,
+    codigoBarras,
+    precio,
+    stock,
+    descripcion: str(req, 'descripcion'),
+    marca,
+    color,
+    idCategoria,
+    idFamilia,
+    activo: estado === 'activo',
+    unidadVenta,
+    formato,
+    precioCosto,
+    precioOferta,
+    stockMinimo,
+  };
 }
 
 async function generateBarcode(): Promise<string> {
@@ -117,9 +186,11 @@ adminRouter.post('/products', imageUpload, async (req, res) => {
   const imagen = req.file ? await storeProductImage(req.file) : null;
   try {
     const id = await value<number>(
-      `INSERT INTO productos (nombre, codigo_barras, categoria_id, familia_id, imagen, descripcion, marca, color, precio, stock, activo)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-      [d.nombre, codigo, d.idCategoria, d.idFamilia, imagen, d.descripcion, d.marca, d.color, d.precio, d.stock, d.activo],
+      `INSERT INTO productos (nombre, codigo_barras, categoria_id, familia_id, imagen, descripcion, marca, color, precio, stock, activo,
+                             unidad_venta, formato, precio_costo, precio_oferta, stock_minimo)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+      [d.nombre, codigo, d.idCategoria, d.idFamilia, imagen, d.descripcion, d.marca, d.color, d.precio, d.stock, d.activo,
+       d.unidadVenta, d.formato, d.precioCosto, d.precioOferta, d.stockMinimo],
     );
     send(res, await findProduct(id!), 201);
   } catch (error) {
@@ -131,10 +202,13 @@ adminRouter.post('/products', imageUpload, async (req, res) => {
 /** Se mantiene POST (no PUT) por compatibilidad con el frontend, que envía multipart/form-data. */
 adminRouter.post('/products/:id', imageUpload, async (req, res) => {
   const id = idParam(req);
-  const actual = await one('SELECT imagen FROM productos WHERE id = $1', [id]);
+  const actual = await one(
+    'SELECT imagen, unidad_venta, formato, precio_costo, precio_oferta, stock_minimo FROM productos WHERE id = $1',
+    [id],
+  );
   if (!actual) throw HttpError.notFound('Producto no encontrado.');
 
-  const d = await validatedProduct(req);
+  const d = await validatedProduct(req, actual);
   const codigo = d.codigoBarras ?? (await generateBarcode());
   await assertBarcodeAvailable(codigo, id);
 
@@ -142,9 +216,11 @@ adminRouter.post('/products/:id', imageUpload, async (req, res) => {
   try {
     await exec(
       `UPDATE productos SET nombre = $1, codigo_barras = $2, categoria_id = $3, familia_id = $4, imagen = $5, descripcion = $6,
-              marca = $7, color = $8, precio = $9, stock = $10, activo = $11
-       WHERE id = $12`,
-      [d.nombre, codigo, d.idCategoria, d.idFamilia, nueva ?? actual.imagen, d.descripcion, d.marca, d.color, d.precio, d.stock, d.activo, id],
+              marca = $7, color = $8, precio = $9, stock = $10, activo = $11,
+              unidad_venta = $12, formato = $13, precio_costo = $14, precio_oferta = $15, stock_minimo = $16
+       WHERE id = $17`,
+      [d.nombre, codigo, d.idCategoria, d.idFamilia, nueva ?? actual.imagen, d.descripcion, d.marca, d.color, d.precio, d.stock, d.activo,
+       d.unidadVenta, d.formato, d.precioCosto, d.precioOferta, d.stockMinimo, id],
     );
   } catch (error) {
     await deleteProductImage(nueva);
