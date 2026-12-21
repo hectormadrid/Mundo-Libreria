@@ -8,7 +8,7 @@ import { settingsKey, useStoreSettings } from '../../hooks/useSettings';
 import { AdminPageHeader } from '../../components/admin/AdminLayout';
 import { ErrorState, FormError, PageLoader, Spinner } from '../../components/ui';
 
-type Form = Omit<StoreSettings, 'horarios'> & { horarios: Horario[] };
+type Form = Omit<StoreSettings, 'horarios' | 'mediosPago'> & { horarios: Horario[] };
 
 const EMPTY: Form = { telefono: '', correo: '', direccion: '', whatsapp: '', instagram: '', facebook: '', horarios: [], datosTransferencia: '' };
 

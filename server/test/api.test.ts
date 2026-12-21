@@ -249,6 +249,7 @@ describe('recuperar contraseña', () => {
     assert.equal((await c.post('/api/auth/forgot-password', { correo: 'noexiste@x.cl' })).status, 200);
     assert.equal((await c.post('/api/auth/forgot-password', { correo: NEW_USER.correo })).status, 200);
 
+    await waitForMail(/restablecer\?token=/);
     const token = [...mailLog().matchAll(/http:\/\/tienda\.test\/restablecer\?token=([a-f0-9]{64})/g)].pop()?.[1];
     assert.ok(token, 'el correo incluye el enlace con APP_URL');
 

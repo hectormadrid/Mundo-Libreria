@@ -2,8 +2,20 @@ import crypto from 'node:crypto';
 import { Router, type Request } from 'express';
 import { exec, one } from '../db.js';
 import { frontendUrl, HttpError, rawString, send, str } from '../http.js';
-import { adminId, csrfToken, hashPassword, loginAdmin, loginUser, regenerateSession, userId, verifyPassword } from '../auth.js';
-import { checkThrottle, clearThrottle, registerFailure } from '../throttle.js';
+import {
+  adminId,
+  closeSessions,
+  csrfToken,
+  fakeVerify,
+  hashPassword,
+  loginAdmin,
+  loginUser,
+  needsRehash,
+  regenerateSession,
+  userId,
+  verifyPassword,
+} from '../auth.js';
+import { beginAttempt, clientIp, consume, rateLimit, tryConsume } from '../throttle.js';
 import { isEmail, isPhone, isRut, isStrongPassword, PASSWORD_RULE } from '../validation.js';
 import { passwordResetTemplate, sendMail, welcomeTemplate } from '../mail.js';
 
@@ -45,27 +57,29 @@ authRouter.post('/auth/login', async (req, res) => {
     throw HttpError.badRequest('Ingresa tu correo y tu contraseña.');
   }
 
-  checkThrottle(req, 'login', identificador);
+  const attempt = beginAttempt(req, 'login', identificador);
 
   const cliente = await one('SELECT id, password_hash FROM clientes WHERE lower(correo) = lower($1)', [identificador]);
   if (cliente && (await verifyPassword(password, cliente.password_hash))) {
-    clearThrottle(req, 'login', identificador);
+    attempt.success();
+    if (needsRehash(cliente.password_hash)) await exec('UPDATE clientes SET password_hash = $1 WHERE id = $2', [await hashPassword(password), cliente.id]);
     await loginUser(req, cliente.id);
     return send(res, await sessionPayload(req));
   }
 
   const admin = await one('SELECT id, password_hash FROM administradores WHERE lower(usuario) = lower($1)', [identificador]);
   if (admin && (await verifyPassword(password, admin.password_hash))) {
-    clearThrottle(req, 'login', identificador);
+    attempt.success();
+    if (needsRehash(admin.password_hash)) await exec('UPDATE administradores SET password_hash = $1 WHERE id = $2', [await hashPassword(password), admin.id]);
     await loginAdmin(req, admin.id);
     return send(res, await sessionPayload(req));
   }
 
-  registerFailure(req, 'login', identificador);
+  if (!cliente && !admin) await fakeVerify(password);
   throw HttpError.unauthorized('Credenciales incorrectas.');
 });
 
-authRouter.post('/auth/register', async (req, res) => {
+authRouter.post('/auth/register', rateLimit('registro', 20, 60 * 60_000), async (req, res) => {
   const rut = str(req, 'rut');
   const nombre = str(req, 'nombre');
   const correo = str(req, 'correo');
@@ -106,17 +120,23 @@ authRouter.post('/auth/forgot-password', async (req, res) => {
   const correo = str(req, 'correo');
   if (!isEmail(correo)) throw HttpError.badRequest('Ingresa una dirección de correo electrónico válida.');
 
+  consume(`recuperar|${clientIp(req)}`, 5, 15 * 60_000);
+
   // Mismo mensaje exista o no la cuenta, para no revelar qué correos están registrados.
   const message = 'Si tu correo está registrado, recibirás un enlace de recuperación en unos minutos.';
   const cliente = await one('SELECT id, correo FROM clientes WHERE lower(correo) = lower($1)', [correo]);
 
-  if (cliente) {
+  // Máximo 3 correos por hora a una misma cuenta, sin avisar, para no llenarle la bandeja a nadie.
+  if (cliente && tryConsume(`recuperar-cuenta|${cliente.id}`, 3, 60 * 60_000)) {
     const token = crypto.randomBytes(32).toString('hex');
     await exec("UPDATE clientes SET reset_token_hash = $1, reset_token_expira = now() + interval '1 hour' WHERE id = $2", [
       sha256(token),
       cliente.id,
     ]);
-    await sendMail(cliente.correo, 'Recuperación de Contraseña - Mundo Librería', passwordResetTemplate(frontendUrl(req, `restablecer?token=${token}`)));
+    // Sin esperar el envío: el tiempo de respuesta tampoco debe revelar si la cuenta existe.
+    sendMail(cliente.correo, 'Recuperación de Contraseña - Mundo Librería', passwordResetTemplate(frontendUrl(req, `restablecer?token=${token}`))).catch(
+      (error) => console.error('Error al enviar el correo de recuperación:', error),
+    );
   }
 
   send(res, { message });
@@ -130,19 +150,27 @@ async function findClientByResetToken(token: string) {
   return cliente;
 }
 
+authRouter.use('/auth/reset-password', rateLimit('restablecer', 30, 15 * 60_000));
+
 authRouter.post('/auth/reset-password/validate', async (req, res) => {
   await findClientByResetToken(str(req, 'token'));
   send(res, { valid: true });
 });
 
 authRouter.post('/auth/reset-password', async (req, res) => {
-  const cliente = await findClientByResetToken(str(req, 'token'));
+  const token = str(req, 'token');
+  const cliente = await findClientByResetToken(token);
   const password = rawString(req, 'password');
   if (!isStrongPassword(password)) throw HttpError.badRequest(PASSWORD_RULE);
 
-  await exec('UPDATE clientes SET password_hash = $1, reset_token_hash = NULL, reset_token_expira = NULL WHERE id = $2', [
-    await hashPassword(password),
-    cliente.id,
-  ]);
+  // El token se comprueba de nuevo en el mismo UPDATE: dos peticiones simultáneas no pueden usarlo dos veces.
+  const actualizados = await exec(
+    `UPDATE clientes SET password_hash = $1, reset_token_hash = NULL, reset_token_expira = NULL
+     WHERE reset_token_hash = $2 AND reset_token_expira > now()`,
+    [await hashPassword(password), sha256(token)],
+  );
+  if (actualizados === 0) throw HttpError.badRequest('El enlace de recuperación no es válido o ya fue utilizado.');
+  // Si alguien más había entrado a la cuenta, pierde el acceso.
+  await closeSessions('userId', cliente.id);
   send(res, { message: '¡Tu contraseña ha sido actualizada con éxito!' });
 });

@@ -17,15 +17,20 @@ const transporter = config.smtp.user
     })
   : null;
 
-/** Envía un correo. Sin SMTP configurado (desarrollo), lo escribe en el archivo de log. */
+/** En desarrollo siempre "funciona" (queda en el log); en producción hace falta SMTP. */
+export const canSendMail = () => transporter !== null || !config.isProduction;
+
+/** Envía un correo. Sin SMTP configurado, en desarrollo lo escribe en el archivo de log. */
 export async function sendMail(to: string, subject: string, html: string): Promise<void> {
   if (!transporter) {
+    // Los correos llevan datos personales y enlaces de recuperación: en producción nunca van a un archivo.
+    if (config.isProduction) throw new Error('No hay SMTP configurado; no se envió el correo.');
     await fs.mkdir(path.dirname(config.mailLogPath), { recursive: true });
     const entry = `========================================\nFECHA: ${new Date().toISOString()}\nPARA: ${to}\nASUNTO: ${subject}\nCONTENIDO:\n${html}\n========================================\n\n`;
     await fs.appendFile(config.mailLogPath, entry);
     return;
   }
-  await transporter.sendMail({ from: { name: config.smtp.fromName, address: config.smtp.user }, to, subject, html });
+  await transporter.sendMail({ from: { name: config.smtp.fromName, address: config.smtp.user }, to: { name: '', address: to }, subject: subject.replace(/[\r\n]+/g, ' '), html });
 }
 
 const footer = (text: string) =>

@@ -11,7 +11,7 @@ export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 /** Recibe la imagen en memoria (máx. 2MB) para validarla antes de guardarla. */
 export const imageUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+  limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 20, parts: 21, fieldSize: 50 * 1024, fieldNameSize: 50 },
 }).single('imagen');
 
 const TYPES = {

@@ -24,6 +24,7 @@ import { toastError, toastSuccess } from '../../lib/alerts';
 import { catalogUrl } from '../../hooks/useCatalog';
 import { useCart } from '../../hooks/useCart';
 import { useStoreSettings } from '../../hooks/useSettings';
+import { capitalize, usePaymentMethods } from '../../hooks/usePaymentMethods';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { rememberViewed, useRecentlyViewed } from '../../hooks/useRecentlyViewed';
 import { useAddToCartAction } from '../../hooks/useAddToCartAction';
@@ -392,8 +393,9 @@ function whatsappLink(base: string, nombre: string) {
 
 function Perks({ product }: { product: ProductDetail }) {
   const { data: settings } = useStoreSettings();
+  const { text: payment } = usePaymentMethods();
   const perks = [
-    { icon: CreditCard, title: 'Paga como prefieras', text: 'Transferencia, tarjeta o efectivo.' },
+    { icon: CreditCard, title: 'Paga como prefieras', text: `${capitalize(payment)}.` },
     { icon: PackageCheck, title: 'Sigue tu pedido', text: 'Revisa cada cambio de estado en “Mis pedidos”.' },
     { icon: ShieldCheck, title: 'Compra segura', text: 'Confirmación de tu pedido por correo.' },
   ];

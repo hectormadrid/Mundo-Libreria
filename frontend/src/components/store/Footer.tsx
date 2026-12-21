@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { Banknote, Clock, CreditCard, Landmark, Mail, MapPin, Phone } from 'lucide-react';
+import { Clock, Mail, MapPin, Phone } from 'lucide-react';
 import { BRAND_LOGO_URL } from '../../lib/assets';
 import { catalogUrl, useCategories } from '../../hooks/useCatalog';
 import { useSession } from '../../hooks/useSession';
 import { useStoreSettings } from '../../hooks/useSettings';
+import { usePaymentMethods } from '../../hooks/usePaymentMethods';
 
 export function WhatsAppIcon({ className = 'h-5 w-5' }: { className?: string }) {
   return (
@@ -67,6 +68,7 @@ function FooterLink({ to, children }: { to: string; children: ReactNode }) {
 
 export function Footer() {
   const { data: settings } = useStoreSettings();
+  const { methods } = usePaymentMethods();
   const { data: categories = [] } = useCategories();
   const { data: session } = useSession();
   const horarios = settings?.horarios ?? [];
@@ -172,11 +174,7 @@ export function Footer() {
         <div className="mt-14 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-8 text-sm text-white/50 md:flex-row">
           <p>© {new Date().getFullYear()} Mundo Librería. Todos los derechos reservados.</p>
           <ul className="flex flex-wrap items-center justify-center gap-2" aria-label="Medios de pago">
-            {[
-              { icon: Landmark, label: 'Transferencia' },
-              { icon: CreditCard, label: 'Tarjeta' },
-              { icon: Banknote, label: 'Efectivo' },
-            ].map(({ icon: Icon, label }) => (
+            {methods.map(({ icon: Icon, label }) => (
               <li key={label} className="flex items-center gap-1.5 rounded-full bg-white/5 px-3 py-1.5 text-xs text-white/70 ring-1 ring-white/10">
                 <Icon className="h-3.5 w-3.5" /> {label}
               </li>

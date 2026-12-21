@@ -1,10 +1,11 @@
 import { Fragment } from 'react';
 import { Link } from 'react-router';
-import { AlertCircle, Banknote, Check, CreditCard, Landmark, Trash2 } from 'lucide-react';
+import { AlertCircle, Check, Trash2 } from 'lucide-react';
 import type { CartItem } from '../../lib/types';
 import { formatPrice } from '../../lib/format';
 import { onImageError, productImage } from '../../lib/assets';
 import { toastError } from '../../lib/alerts';
+import { usePaymentMethods } from '../../hooks/usePaymentMethods';
 import { useRemoveCartItem, useUpdateCartItem } from '../../hooks/useCart';
 import { QuantityStepper, Spinner } from '../ui';
 
@@ -133,13 +134,10 @@ export function CheckoutSteps({ current, onStep }: { current: number; onStep?: (
 }
 
 export function PaymentMethods() {
+  const { methods } = usePaymentMethods();
   return (
     <ul className="flex flex-wrap items-center gap-2" aria-label="Medios de pago">
-      {[
-        { icon: Landmark, label: 'Transferencia' },
-        { icon: CreditCard, label: 'Tarjeta' },
-        { icon: Banknote, label: 'Efectivo' },
-      ].map(({ icon: Icon, label }) => (
+      {methods.map(({ icon: Icon, label }) => (
         <li key={label} className="flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">
           <Icon className="h-3.5 w-3.5" /> {label}
         </li>

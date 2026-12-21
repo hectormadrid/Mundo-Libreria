@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, one, value, type Row } from '../db.js';
-import { HttpError, idParam, queryStr, send } from '../http.js';
+import { HttpError, idParam, queryInt, queryStr, send } from '../http.js';
 import { imageUrl } from '../uploads.js';
 
 export const catalogRouter = Router();
@@ -50,7 +50,7 @@ const ORDERS: Record<string, string> = {
 
 /** Familias de una categoría, por id (?categoria_id=) o por nombre (?categoria=). */
 catalogRouter.get('/families', async (req, res) => {
-  let categoriaId = Number(queryStr(req, 'categoria_id')) || 0;
+  let categoriaId = queryInt(req, 'categoria_id');
   const categoria = queryStr(req, 'categoria');
 
   if (categoriaId <= 0 && categoria) {
@@ -68,7 +68,7 @@ catalogRouter.get('/products', async (req, res) => {
   const ids = queryStr(req, 'ids')
     .split(',')
     .map(Number)
-    .filter((n) => Number.isInteger(n) && n > 0)
+    .filter((n) => Number.isInteger(n) && n > 0 && n <= 2_147_483_647)
     .slice(0, 24);
   if (ids.length > 0) conditions.push(`p.id = ANY(${param(ids)}::int[])`);
 
@@ -79,17 +79,17 @@ catalogRouter.get('/products', async (req, res) => {
   }
   const categoria = queryStr(req, 'categoria');
   if (categoria) conditions.push(`lower(c.nombre) = lower(${param(categoria)})`);
-  const familia = Number(queryStr(req, 'familia')) || 0;
+  const familia = queryInt(req, 'familia');
   if (familia > 0) conditions.push(`p.familia_id = ${param(familia)}`);
-  const precioMin = Number(queryStr(req, 'precio_min')) || 0;
+  const precioMin = queryInt(req, 'precio_min');
   if (precioMin > 0) conditions.push(`p.precio >= ${param(precioMin)}`);
-  const precioMax = Number(queryStr(req, 'precio_max')) || 0;
+  const precioMax = queryInt(req, 'precio_max');
   if (precioMax > 0) conditions.push(`p.precio <= ${param(precioMax)}`);
 
   const from = ` FROM productos p LEFT JOIN categorias c ON p.categoria_id = c.id WHERE ${conditions.join(' AND ')}`;
   const total = Number(await value(`SELECT count(*)${from}`, params));
-  const page = Math.max(1, Number(queryStr(req, 'page')) || 1);
-  const pageSize = Math.min(24, Math.max(1, Number(queryStr(req, 'limite')) || PAGE_SIZE));
+  const page = Math.min(100_000, Math.max(1, queryInt(req, 'page')));
+  const pageSize = Math.min(24, queryInt(req, 'limite') || PAGE_SIZE);
   const orden = queryStr(req, 'orden');
   const order = Object.hasOwn(ORDERS, orden) ? ORDERS[orden] : ORDERS.recientes;
 

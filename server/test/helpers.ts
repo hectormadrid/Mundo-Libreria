@@ -29,7 +29,7 @@ async function freePort(): Promise<number> {
 }
 
 /** Crea la base, carga el esquema y configura las variables de entorno del servidor. */
-export async function startDatabase() {
+export async function startDatabase(overrides: Record<string, string> = {}) {
   pglite = await PGlite.create();
   await pglite.exec(fs.readFileSync(path.resolve(import.meta.dirname, '../../database/schema.sql'), 'utf8'));
   await pglite.query('INSERT INTO administradores (usuario, password_hash) VALUES ($1, $2)', ['testadmin', PHP_ADMIN_HASH]);
@@ -50,6 +50,9 @@ export async function startDatabase() {
     MAIL_LOG_PATH: path.join(tmp, 'mail.log'),
     SMTP_USER: '',
     APP_URL: 'http://tienda.test',
+    // Las pruebas funcionales hacen cientos de peticiones seguidas; el límite se prueba en security.test.ts.
+    RATE_LIMIT_PER_MINUTE: '100000',
+    ...overrides,
   });
   fs.mkdirSync(process.env.PUBLIC_DIR!, { recursive: true });
   fs.writeFileSync(path.join(process.env.PUBLIC_DIR!, 'index.html'), '<!doctype html><title>App React</title>');
@@ -86,13 +89,16 @@ interface Result<T = any> {
 
 /** Cliente HTTP con cookies y token CSRF, como el navegador. */
 export class Client {
-  private cookie = '';
+  cookie = '';
   csrf = '';
 
-  constructor(private readonly base: string) {}
+  constructor(
+    private readonly base: string,
+    private readonly extraHeaders: Record<string, string> = {},
+  ) {}
 
   async request<T = any>(method: string, url: string, body?: unknown, { csrf = true } = {}): Promise<Result<T>> {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...this.extraHeaders };
     if (this.cookie) headers.Cookie = this.cookie;
     if (csrf && method !== 'GET') headers['X-CSRF-Token'] = this.csrf;
     let payload: BodyInit | undefined;

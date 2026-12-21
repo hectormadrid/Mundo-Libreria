@@ -1,8 +1,9 @@
 export const PASSWORD_RULE =
-  'La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula, un número y un carácter especial.';
+  'La contraseña debe tener entre 8 y 72 caracteres, una mayúscula, una minúscula, un número y un carácter especial.';
 
 export function isEmail(value: string): boolean {
-  return value.length <= 100 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  // Sin comas, comillas ni <>: así no se puede colar un segundo destinatario en los correos.
+  return value.length <= 100 && /^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(value);
 }
 
 export function isPhone(value: string): boolean {
@@ -10,7 +11,8 @@ export function isPhone(value: string): boolean {
 }
 
 export function isStrongPassword(value: string): boolean {
-  return value.length >= 8 && /[A-Z]/.test(value) && /[a-z]/.test(value) && /[0-9]/.test(value) && /[^\w]/.test(value);
+  // bcrypt ignora lo que pase de 72 bytes.
+  return value.length >= 8 && Buffer.byteLength(value) <= 72 && /[A-Z]/.test(value) && /[a-z]/.test(value) && /[0-9]/.test(value) && /[^\w]/.test(value);
 }
 
 /** RUT chileno con dígito verificador (módulo 11). Acepta 12.345.678-5 o 12345678-5. */

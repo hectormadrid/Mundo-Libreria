@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import { exec, one } from './db.js';
 import { HttpError } from './http.js';
 
 declare module 'express-session' {
@@ -8,6 +9,8 @@ declare module 'express-session' {
     userId: number;
     adminId: number;
     csrfToken: string;
+    /** Momento del inicio de sesión (ms). */
+    loginAt: number;
   }
 }
 
@@ -59,18 +62,68 @@ export function regenerateSession(req: Request): Promise<void> {
   return new Promise((resolve, reject) => req.session.regenerate((err) => (err ? reject(err) : resolve())));
 }
 
+// Duración máxima desde el inicio de sesión, aunque se siga usando. El panel, más corta.
+const HOUR = 60 * 60 * 1000;
+const USER_SESSION = 7 * 24 * HOUR;
+const ADMIN_SESSION = 8 * HOUR;
+
 export async function loginUser(req: Request, id: number) {
   await regenerateSession(req);
   req.session.userId = id;
+  req.session.loginAt = Date.now();
 }
 
 export async function loginAdmin(req: Request, id: number) {
   await regenerateSession(req);
   req.session.adminId = id;
+  req.session.loginAt = Date.now();
+  req.session.cookie.maxAge = ADMIN_SESSION;
 }
 
+/** Pasada la duración máxima, la sesión sigue existiendo pero sin identidad. */
+export function dropExpiredLogin(req: Request, _res: Response, next: NextFunction) {
+  const { userId, adminId, loginAt = 0 } = req.session;
+  if (userId === undefined && adminId === undefined) return next();
+  if (Date.now() - loginAt > (adminId === undefined ? USER_SESSION : ADMIN_SESSION)) {
+    delete req.session.userId;
+    delete req.session.adminId;
+    delete req.session.loginAt;
+  }
+  next();
+}
+
+/** El panel comprueba en cada petición que la cuenta siga existiendo. */
+export async function verifyAdmin(req: Request, _res: Response, next: NextFunction) {
+  const id = requireAdmin(req);
+  if (!(await one('SELECT 1 FROM administradores WHERE id = $1', [id]))) {
+    delete req.session.adminId;
+    throw HttpError.forbidden();
+  }
+  next();
+}
+
+/** Cierra las sesiones abiertas de una cuenta (al cambiar la contraseña o eliminarla), salvo `exceptSid`. */
+export async function closeSessions(kind: 'userId' | 'adminId', id: number, exceptSid = '') {
+  await exec("DELETE FROM sesiones WHERE sess->>$1 = $2 AND sid <> $3", [kind, String(id), exceptSid]);
+}
+
+const BCRYPT_COST = 12;
+
 export function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, 10);
+  return bcrypt.hash(password, BCRYPT_COST);
+}
+
+/** Hashes antiguos (de PHP o con menos vueltas): se renuevan cuando el dueño inicia sesión. */
+export function needsRehash(hash: string): boolean {
+  return !hash.startsWith('$2b$') || bcrypt.getRounds(hash) < BCRYPT_COST;
+}
+
+const dummyHash = hashPassword(crypto.randomBytes(16).toString('hex'));
+
+/** Tarda lo mismo que una comprobación real: el tiempo de respuesta no revela si la cuenta existe. */
+export async function fakeVerify(password: string): Promise<false> {
+  await bcrypt.compare(password, await dummyHash);
+  return false;
 }
 
 /** Acepta también los hashes creados por PHP ($2y$), que son equivalentes a $2b$. */

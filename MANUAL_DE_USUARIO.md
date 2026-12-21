@@ -53,7 +53,7 @@ La compra se hace en pasos, indicados arriba de la página:
 2.  **Pago:** elige el método:
     *   **Transferencia:** se muestran los datos bancarios de la tienda; el pedido queda *Pendiente* hasta que se confirme el pago.
     *   **Efectivo:** pagas al recibir; el pedido queda *Pendiente*.
-    *   **Tarjeta:** actualmente funciona en modo de prueba (no se realiza ningún cargo real).
+    *   **Tarjeta:** por ahora solo existe como simulación en el entorno de desarrollo; en la tienda publicada no aparece.
 3.  **Revisa y confirma:** revisa todo (cada parte tiene un botón **"Editar"**) y haz clic en **"Confirmar pedido"**.
 
 Al terminar verás el número de tu pedido y qué sigue según el método de pago, y recibirás un correo con el detalle.
@@ -177,6 +177,8 @@ Al **cancelar** un pedido, el stock de sus productos vuelve al inventario. Un pe
 1.  En el menú lateral, entra a **"Administradores"**.
 2.  Verás la lista de administradores y podrás eliminar cuentas (no puedes eliminar tu propia cuenta ni la última que quede).
 3.  Para añadir uno nuevo, haz clic en **"Nuevo administrador"**, completa el usuario y una contraseña segura, y guarda. El usuario no puede ser un correo (no puede contener `@`), porque se escribe en el mismo campo que el correo de los clientes.
+
+Para cambiar tu propia contraseña, haz clic en **"Cambiar contraseña"** junto a tu nombre. Se cerrarán tus sesiones abiertas en otros equipos. Por seguridad, la sesión del panel dura como máximo 8 horas.
 
 ### 3.8. Generador de Códigos de Barras
 

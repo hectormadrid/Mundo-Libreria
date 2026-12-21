@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { CheckCircle2, KeyRound, XCircle } from 'lucide-react';
@@ -10,7 +10,13 @@ import { AuthShell, Notice } from './AuthShell';
 
 export function ResetPasswordPage() {
   const [params] = useSearchParams();
-  const token = params.get('token') ?? '';
+  const [token] = useState(params.get('token') ?? '');
+
+  // El token es una credencial: se quita de la barra de direcciones y del historial del navegador.
+  useEffect(() => {
+    if (token) window.history.replaceState(window.history.state, '', window.location.pathname);
+  }, [token]);
+
   const [password, setPassword] = useState('');
   const [confirmar, setConfirmar] = useState('');
   const [formError, setFormError] = useState<string | null>(null);

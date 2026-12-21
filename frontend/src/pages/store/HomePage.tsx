@@ -6,6 +6,7 @@ import { formatNumber, formatPrice } from '../../lib/format';
 import { onImageError, productImage } from '../../lib/assets';
 import { catalogUrl, useCategories, useProductShelf } from '../../hooks/useCatalog';
 import { useStoreSettings } from '../../hooks/useSettings';
+import { capitalize, usePaymentMethods } from '../../hooks/usePaymentMethods';
 import { useAddToCartAction } from '../../hooks/useAddToCartAction';
 import { ProductRail } from '../../components/store/ProductCard';
 import { categoryStyle } from '../../components/store/categoryStyle';
@@ -52,6 +53,7 @@ function HeroCard({ product, className }: { product: Product; className: string 
 }
 
 function Hero() {
+  const { methods } = usePaymentMethods();
   const shelf = useProductShelf('populares', 8);
   const featured = shelf.data?.items.filter((p) => p.imagen).slice(0, 3) ?? [];
   const total = shelf.data?.total;
@@ -90,7 +92,7 @@ function Hero() {
           </div>
           <dl className="mt-12 flex flex-wrap gap-x-10 gap-y-4">
             {total !== undefined && <HeroStat value={formatNumber(total)} label="productos disponibles" />}
-            <HeroStat value="3" label="formas de pago" />
+            <HeroStat value={String(methods.length)} label="formas de pago" />
             <HeroStat value="24/7" label="compra en línea" />
           </dl>
         </div>
@@ -129,9 +131,10 @@ function HeroStat({ value, label }: { value: string; label: string }) {
 // ------------------------------------------------------------------ Beneficios
 
 function Benefits() {
+  const { text: payment } = usePaymentMethods();
   const items = [
     { icon: ShoppingBag, title: 'Compra fácil', text: 'Elige, agrega al carrito y listo.' },
-    { icon: CreditCard, title: 'Paga como prefieras', text: 'Transferencia, tarjeta o efectivo.' },
+    { icon: CreditCard, title: 'Paga como prefieras', text: `${capitalize(payment)}.` },
     { icon: PackageCheck, title: 'Seguimiento', text: 'Revisa el estado de tu pedido.' },
     { icon: ShieldCheck, title: 'Compra segura', text: 'Tus datos protegidos.' },
   ];
@@ -272,9 +275,10 @@ function HelpBanner() {
 }
 
 function HowToBuy() {
+  const { text: payment } = usePaymentMethods();
   const steps = [
     { icon: Store, title: 'Elige tus productos', text: 'Busca por nombre o recorre las categorías y agrega lo que necesites al carrito.' },
-    { icon: CreditCard, title: 'Confirma y paga', text: 'Indica tus datos de contacto y paga con transferencia, tarjeta o efectivo.' },
+    { icon: CreditCard, title: 'Confirma y paga', text: `Indica tus datos de contacto y paga con ${payment}.` },
     { icon: PackageCheck, title: 'Sigue tu pedido', text: 'Recibes la confirmación por correo y ves cada cambio de estado en “Mis pedidos”.' },
   ];
   return (

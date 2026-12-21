@@ -2,8 +2,9 @@ import { Router, type Request } from 'express';
 import { one } from '../db.js';
 import { HttpError, nullableStr, send, str } from '../http.js';
 import { config } from '../config.js';
-import { contactTemplate, sendMail } from '../mail.js';
-import { checkThrottle, registerFailure } from '../throttle.js';
+import { adminId, userId } from '../auth.js';
+import { canSendMail, contactTemplate, sendMail } from '../mail.js';
+import { clientIp, consume } from '../throttle.js';
 import { isEmail } from '../validation.js';
 
 export const settingsRouter = Router();
@@ -22,6 +23,7 @@ export interface StoreSettings {
   facebook: string | null;
   horarios: Horario[];
   datosTransferencia: string | null;
+  mediosPago: string[];
 }
 
 export async function getSettings(): Promise<StoreSettings> {
@@ -35,12 +37,18 @@ export async function getSettings(): Promise<StoreSettings> {
     facebook: row?.facebook ?? null,
     horarios: Array.isArray(row?.horarios) ? row.horarios : [],
     datosTransferencia: row?.datos_transferencia ?? null,
+    mediosPago: config.paymentMethods,
   };
 }
 
-/** Datos públicos de la tienda: contacto, redes, horarios y datos de transferencia. */
-settingsRouter.get('/settings', async (_req, res) => {
-  send(res, await getSettings());
+/**
+ * Datos de la tienda: contacto, redes, horarios y medios de pago.
+ * Los datos bancarios solo se entregan a quien inició sesión: se necesitan recién al comprar.
+ */
+settingsRouter.get('/settings', async (req, res) => {
+  const settings = await getSettings();
+  if (userId(req) === null && adminId(req) === null) settings.datosTransferencia = null;
+  send(res, settings);
 });
 
 /** Formulario de contacto: envía el mensaje al correo de la tienda (máximo 5 cada 15 minutos por IP). */
@@ -59,10 +67,9 @@ settingsRouter.post('/contact', async (req, res) => {
   if (mensaje.length < 10 || mensaje.length > 2000) throw HttpError.badRequest('El mensaje debe tener entre 10 y 2000 caracteres.');
 
   const destino = (await getSettings()).correo || config.smtp.user;
-  if (!destino) throw new HttpError(503, 'Por ahora no podemos recibir mensajes. Contáctanos por teléfono o WhatsApp.');
+  if (!destino || !canSendMail()) throw new HttpError(503, 'Por ahora no podemos recibir mensajes. Contáctanos por teléfono o WhatsApp.');
 
-  checkThrottle(req, 'contacto', '');
-  registerFailure(req, 'contacto', '');
+  consume(`contacto|${clientIp(req)}`, 5, 15 * 60_000);
   await sendMail(destino, `Mensaje de ${nombre} - Mundo Librería`, contactTemplate(nombre, correo, telefono, mensaje));
   send(res, { message: '¡Gracias! Recibimos tu mensaje y te responderemos pronto.' });
 });
@@ -95,7 +102,7 @@ export async function updateSettings(req: Request): Promise<StoreSettings> {
   }
 
   const correo = optionalText(req, 'correo');
-  if (correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) throw HttpError.badRequest('El correo de contacto no es válido.');
+  if (correo && !isEmail(correo)) throw HttpError.badRequest('El correo de contacto no es válido.');
 
   await one(
     `UPDATE configuracion_tienda SET telefono = $1, correo = $2, direccion = $3, whatsapp = $4, instagram = $5,

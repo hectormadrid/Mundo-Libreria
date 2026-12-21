@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, exec, one, value } from '../db.js';
-import { HttpError, idParam, int, send } from '../http.js';
+import { HttpError, idParam, int, send, str } from '../http.js';
 import { requireUser, userId } from '../auth.js';
 import { imageUrl } from '../uploads.js';
 
@@ -47,7 +47,8 @@ cartRouter.get('/cart', async (req, res) => {
 cartRouter.post('/cart/items', async (req, res) => {
   const uid = requireUser(req);
   const productId = int(req, 'productId') ?? 0;
-  const cantidad = Math.max(1, int(req, 'cantidad') ?? 1);
+  const cantidad = str(req, 'cantidad') === '' ? 1 : (int(req, 'cantidad') ?? 0);
+  if (cantidad < 1) throw HttpError.badRequest('La cantidad debe ser al menos 1.');
 
   const stock = await availableStock(productId);
   const actual = (await value<number>('SELECT cantidad FROM carrito_items WHERE cliente_id = $1 AND producto_id = $2', [uid, productId])) ?? 0;

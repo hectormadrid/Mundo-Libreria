@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Shield, Trash2 } from 'lucide-react';
+import { KeyRound, Plus, Shield, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { SessionAdmin } from '../../lib/types';
 import { isStrongPassword, passwordRule } from '../../lib/format';
@@ -64,10 +64,61 @@ function CreateAdminModal({ open, onClose }: { open: boolean; onClose: () => voi
   );
 }
 
+function ChangePasswordModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [form, setForm] = useState({ actual: '', nueva: '', confirmar: '' });
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const close = () => {
+    setForm({ actual: '', nueva: '', confirmar: '' });
+    setFormError(null);
+    onClose();
+  };
+
+  const change = useMutation({
+    mutationFn: () => api<{ message: string }>('/admin/password', { method: 'PUT', body: { actual: form.actual, nueva: form.nueva } }),
+    onSuccess: ({ message }) => {
+      toastSuccess(message);
+      close();
+    },
+    onError: (error) => setFormError(error.message),
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!isStrongPassword(form.nueva)) return setFormError(passwordRule);
+    if (form.nueva !== form.confirmar) return setFormError('Las contraseñas nuevas no coinciden.');
+    change.mutate();
+  };
+
+  return (
+    <Modal open={open} onClose={close} title="Cambiar mi contraseña">
+      <form onSubmit={submit} className="space-y-4">
+        <PasswordField id="p-actual" label="Contraseña actual *" value={form.actual} onChange={(actual) => setForm({ ...form, actual })} autoComplete="current-password" />
+        <PasswordField id="p-nueva" label="Nueva contraseña *" value={form.nueva} onChange={(nueva) => setForm({ ...form, nueva })} autoComplete="new-password">
+          <PasswordStrength password={form.nueva} />
+        </PasswordField>
+        <PasswordField id="p-confirmar" label="Repite la nueva contraseña *" value={form.confirmar} onChange={(confirmar) => setForm({ ...form, confirmar })} autoComplete="new-password" />
+        <p className="text-sm text-gray-500">Se cerrarán tus sesiones abiertas en otros equipos.</p>
+        <FormError message={formError} />
+        <div className="flex justify-end gap-3">
+          <button type="button" className="btn-ghost" onClick={close}>
+            Cancelar
+          </button>
+          <button type="submit" className="btn-primary" disabled={change.isPending}>
+            {change.isPending && <Spinner className="h-4 w-4" />} Cambiar contraseña
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export function AdminsPage() {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
   const [creating, setCreating] = useState(false);
+  const [changing, setChanging] = useState(false);
   const admins = useQuery({ queryKey: ['admin', 'admins'], queryFn: () => api<SessionAdmin[]>('/admin/admins') });
 
   const remove = useMutation({
@@ -110,6 +161,11 @@ export function AdminsPage() {
                   <span className="font-semibold">{admin.nombre}</span>
                   {isMe && <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">Tú</span>}
                 </div>
+                {isMe && (
+                  <button type="button" className="btn-ghost px-3 py-1.5 text-sm" onClick={() => setChanging(true)}>
+                    <KeyRound className="h-4 w-4" /> Cambiar contraseña
+                  </button>
+                )}
                 {!isMe && (
                   <button
                     type="button"
@@ -127,6 +183,7 @@ export function AdminsPage() {
         </ul>
       )}
 
+      <ChangePasswordModal open={changing} onClose={() => setChanging(false)} />
       <CreateAdminModal open={creating} onClose={() => setCreating(false)} />
     </>
   );

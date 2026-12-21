@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -10,10 +11,25 @@ dotenv.config({ path: process.env.ENV_FILE ?? path.join(ROOT_DIR, '.env'), quiet
 
 const env = (key: string, fallback = '') => process.env[key]?.trim() || fallback;
 
-const isProduction = env('NODE_ENV') === 'production';
+// Seguro por defecto: si NODE_ENV falta o tiene otro valor, se aplican las reglas de producción.
+const isProduction = !['development', 'test'].includes(env('NODE_ENV'));
+if (isProduction) process.env.NODE_ENV = 'production';
+
 const sessionSecret = env('SESSION_SECRET');
-if (isProduction && sessionSecret.length < 32) {
-  throw new Error('SESSION_SECRET debe tener al menos 32 caracteres en producción.');
+const appUrl = env('APP_URL');
+const smtpUser = env('SMTP_USER');
+const smtpPass = env('SMTP_PASS');
+
+if (isProduction) {
+  const problems: string[] = [];
+  if (sessionSecret.length < 32 || new Set(sessionSecret).size < 8) problems.push('SESSION_SECRET debe ser una clave aleatoria de al menos 32 caracteres.');
+  if (!/^https:\/\/[^/\s]+\/?$/.test(appUrl)) problems.push('APP_URL debe ser la dirección pública de la tienda y empezar con https://');
+  if (problems.length) {
+    console.error(`\nConfiguración insegura para producción (archivo .env):\n${problems.map((p) => `  - ${p}`).join('\n')}\n`);
+    process.exit(1);
+  }
+  if (!smtpUser || !smtpPass) console.warn('Aviso: sin SMTP_USER y SMTP_PASS no se envía ningún correo (tampoco los de recuperar contraseña).');
+  if (!env('DATABASE_CA_CERT')) console.warn('Aviso: sin DATABASE_CA_CERT la conexión a la base va cifrada, pero no se verifica la identidad del servidor.');
 }
 
 const databaseUrl = env('DATABASE_URL');
@@ -59,8 +75,16 @@ export const config = {
   port: Number(env('PORT', '3000')),
   /** Necesario detrás de un proxy (cPanel, Nginx) para detectar HTTPS y la IP real. */
   trustProxy: env('TRUST_PROXY', isProduction ? '1' : ''),
-  sessionSecret: sessionSecret || 'desarrollo-no-usar-en-produccion',
-  appUrl: env('APP_URL'),
+  // Sin clave (solo posible en desarrollo) se usa una aleatoria: las sesiones se cierran al reiniciar.
+  sessionSecret: sessionSecret || crypto.randomBytes(32).toString('hex'),
+  appUrl,
+  /** Peticiones a la API por minuto y por IP. */
+  rateLimitPerMinute: Number(env('RATE_LIMIT_PER_MINUTE', '300')) || 300,
+  /**
+   * No hay pasarela de pago: aceptar "tarjeta" marcaría pedidos como pagados sin cobrar.
+   * Por eso solo existe como simulación en desarrollo, y ninguna variable la activa en producción.
+   */
+  paymentMethods: isProduction ? ['transferencia', 'efectivo'] : ['transferencia', 'tarjeta', 'efectivo'],
   publicDir: env('PUBLIC_DIR', path.join(ROOT_DIR, 'public')),
   db: {
     url: databaseUrl,
@@ -76,10 +100,10 @@ export const config = {
   smtp: {
     host: env('SMTP_HOST', 'smtp.gmail.com'),
     port: Number(env('SMTP_PORT', '587')),
-    user: env('SMTP_USER'),
-    pass: env('SMTP_PASS'),
+    user: smtpUser,
+    pass: smtpPass,
     fromName: env('SMTP_FROM_NAME', 'Mundo Librería'),
   },
-  /** Sin SMTP configurado, los correos se escriben en este archivo. */
+  /** Sin SMTP configurado, en desarrollo los correos se escriben en este archivo. */
   mailLogPath: env('MAIL_LOG_PATH', path.join(ROOT_DIR, 'logs', 'mail_debug.log')),
 };

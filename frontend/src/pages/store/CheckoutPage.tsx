@@ -63,14 +63,18 @@ export function CheckoutPage() {
   }, [step, confirmed]);
 
   const createOrder = useMutation({
-    mutationFn: () => api<{ id: number }>('/orders', { method: 'POST', body: { ...contact, metodoPago: method } }),
+    mutationFn: () => api<{ id: number }>('/orders', { method: 'POST', body: { ...contact, metodoPago: method, total: cart.total } }),
     onSuccess: ({ id }) => {
       setConfirmed({ id, nombre: contact.nombre, metodo: method, total: cart.total, count: cart.count });
       void queryClient.invalidateQueries({ queryKey: ['cart'] });
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
       void queryClient.invalidateQueries({ queryKey: ['products'] });
     },
-    onError: (error) => setFormError(error.message),
+    onError: (error) => {
+      setFormError(error.message);
+      // El precio o el stock pudieron cambiar: mostrar el carrito actualizado.
+      void queryClient.invalidateQueries({ queryKey: ['cart'] });
+    },
   });
 
   if (confirmed) return <Confirmation order={confirmed} />;
@@ -255,7 +259,7 @@ function PaymentStep({
     <StepCard title="¿Cómo quieres pagar?" subtitle="Elige el medio de pago que más te acomode.">
       <form onSubmit={submit} className="space-y-6">
         <div className="grid gap-3" role="radiogroup" aria-label="Método de pago">
-          {METHODS.map(({ id, title, text, icon: Icon }) => {
+          {METHODS.filter((m) => settings?.mediosPago.includes(m.id)).map(({ id, title, text, icon: Icon }) => {
             const active = method === id;
             return (
               <button

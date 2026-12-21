@@ -33,6 +33,8 @@ export const pool = new pg.Pool({
   max: config.db.poolMax,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,
+  // Ninguna consulta de la tienda debería tardar tanto: evita que una colgada agote las conexiones.
+  query_timeout: 20_000,
 });
 
 pool.on('error', (error) => console.error('Error inesperado en la conexión a la base de datos:', error));
@@ -77,6 +79,12 @@ export async function transaction<T>(callback: (client: PoolClient) => Promise<T
 
 /** Código de error de Postgres para violaciones de unicidad (correo o RUT repetido, etc.). */
 export const UNIQUE_VIOLATION = '23505';
+
+/** Datos que no caben en la columna o no cumplen sus restricciones (clases 22 y 23514 de Postgres). */
+export function isInvalidData(error: unknown): boolean {
+  const code = (error as { code?: unknown })?.code;
+  return typeof code === 'string' && (/^22[0-9A-Z]{3}$/.test(code) || code === '23514');
+}
 
 export function isUniqueViolation(error: unknown): boolean {
   return (error as { code?: string })?.code === UNIQUE_VIOLATION;

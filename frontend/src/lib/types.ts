@@ -131,7 +131,9 @@ export interface StoreSettings {
   instagram: string | null;
   facebook: string | null;
   horarios: Horario[];
+  /** Solo llega con sesión iniciada. */
   datosTransferencia: string | null;
+  mediosPago: PaymentMethod[];
 }
 
 // --- Administración ---

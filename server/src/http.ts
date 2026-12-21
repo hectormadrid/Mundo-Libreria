@@ -12,6 +12,7 @@ export class HttpError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly headers: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -33,10 +34,13 @@ export function send(res: Response, data: unknown, status = 200) {
 type Body = Record<string, unknown>;
 const body = (req: Request): Body => (req.body && typeof req.body === 'object' ? (req.body as Body) : {});
 
-/** Texto recortado; se guarda tal cual y React lo escapa al mostrarlo. */
+/** Mayor entero que admite una columna `integer` de Postgres. */
+const MAX_INT = 2_147_483_647;
+
+/** Texto recortado; se guarda tal cual y React lo escapa al mostrarlo. Postgres no admite el carácter nulo. */
 export function str(req: Request, key: string): string {
   const value = body(req)[key];
-  return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  return typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\0/g, '').trim() : '';
 }
 
 export function nullableStr(req: Request, key: string): string | null {
@@ -46,7 +50,7 @@ export function nullableStr(req: Request, key: string): string | null {
 /** Entero válido o null (acepta números o texto numérico). */
 export function int(req: Request, key: string): number | null {
   const raw = str(req, key);
-  return /^-?\d+$/.test(raw) ? Number(raw) : null;
+  return /^-?\d+$/.test(raw) && Math.abs(Number(raw)) <= MAX_INT ? Number(raw) : null;
 }
 
 export function positiveInt(req: Request, key: string): number | null {
@@ -67,7 +71,7 @@ export function rawString(req: Request, key: string): string {
 /** Identificador numérico de la URL (/productos/:id). */
 export function idParam(req: Request, key = 'id'): number {
   const raw = req.params[key];
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw) || Number(raw) <= 0) {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw) || Number(raw) <= 0 || Number(raw) > MAX_INT) {
     throw HttpError.badRequest('Identificador no válido.');
   }
   return Number(raw);
@@ -75,5 +79,11 @@ export function idParam(req: Request, key = 'id'): number {
 
 export function queryStr(req: Request, key: string): string {
   const value = req.query[key];
-  return typeof value === 'string' ? value.trim() : '';
+  return typeof value === 'string' ? value.replace(/\0/g, '').trim().slice(0, 200) : '';
+}
+
+/** Entero positivo de la URL (?page=2); 0 si falta o no es válido. */
+export function queryInt(req: Request, key: string): number {
+  const raw = queryStr(req, key);
+  return /^\d+$/.test(raw) && Number(raw) <= MAX_INT ? Number(raw) : 0;
 }

@@ -1,16 +1,15 @@
 import { Router } from 'express';
 import { all, exec, one, transaction, type Row } from '../db.js';
-import { HttpError, idParam, nullableStr, rawString, send, str } from '../http.js';
-import { hashPassword, requireUser, verifyPassword } from '../auth.js';
+import { HttpError, idParam, int, nullableStr, rawString, send, str } from '../http.js';
+import { config } from '../config.js';
+import { closeSessions, hashPassword, requireUser, verifyPassword } from '../auth.js';
 import { isEmail, isPhone, isStrongPassword, PASSWORD_RULE } from '../validation.js';
-import { checkThrottle, clearThrottle, registerFailure } from '../throttle.js';
+import { beginAttempt, consume } from '../throttle.js';
 import { orderTemplate, sendMail } from '../mail.js';
 import { imageUrl } from '../uploads.js';
 import { getSettings } from './settings.js';
 
 export const accountRouter = Router();
-
-export const PAYMENT_METHODS = ['efectivo', 'transferencia', 'tarjeta'];
 
 export function formatProfile(c: Row) {
   return { id: c.id, rut: c.rut, nombre: c.nombre, correo: c.correo, telefono: c.telefono, direccion: c.direccion };
@@ -77,16 +76,17 @@ accountRouter.put('/profile/password', async (req, res) => {
   const nueva = rawString(req, 'nueva');
   if (!isStrongPassword(nueva)) throw HttpError.badRequest(PASSWORD_RULE);
 
-  checkThrottle(req, 'password', String(uid));
+  const attempt = beginAttempt(req, 'password', String(uid));
   const hash = (await one('SELECT password_hash FROM clientes WHERE id = $1', [uid]))?.password_hash;
   if (!hash || !(await verifyPassword(actual, hash))) {
-    registerFailure(req, 'password', String(uid));
     throw HttpError.badRequest('La contraseña actual no es correcta.');
   }
-  clearThrottle(req, 'password', String(uid));
+  attempt.success();
 
   // Cambiar la contraseña invalida cualquier enlace de recuperación pendiente.
   await exec('UPDATE clientes SET password_hash = $1, reset_token_hash = NULL, reset_token_expira = NULL WHERE id = $2', [await hashPassword(nueva), uid]);
+  // Se cierran las demás sesiones (otros equipos); esta sigue abierta.
+  await closeSessions('userId', uid, req.sessionID);
   send(res, { message: 'Tu contraseña se actualizó correctamente.' });
 });
 
@@ -128,9 +128,11 @@ accountRouter.post('/orders', async (req, res) => {
   if (!nombre || !correo) throw HttpError.badRequest('Completa tu nombre y correo.');
   if (nombre.length > 100) throw HttpError.badRequest('El nombre no puede superar los 100 caracteres.');
   if (!isEmail(correo)) throw HttpError.badRequest('El formato de correo no es válido.');
-  if (!PAYMENT_METHODS.includes(metodoPago)) throw HttpError.badRequest('Método de pago no válido.');
+  if (!config.paymentMethods.includes(metodoPago)) throw HttpError.badRequest('Método de pago no válido.');
   if (telefono && telefono.length > 20) throw HttpError.badRequest('El teléfono no puede superar los 20 caracteres.');
   if (direccion && direccion.length > 255) throw HttpError.badRequest('La dirección no puede superar los 255 caracteres.');
+
+  consume(`pedidos|${uid}`, 20, 15 * 60_000, 'Hiciste muchos pedidos seguidos. Espera unos minutos e inténtalo de nuevo.');
 
   const { orderId, total, items } = await transaction(async (client) => {
     // Bloquear los productos para que dos compras simultáneas no vendan el mismo stock.
@@ -150,7 +152,12 @@ accountRouter.post('/orders', async (req, res) => {
       total += item.precio * item.cantidad;
     }
 
-    // Sin pasarela de pago integrada: la tarjeta se simula como pagada.
+    // El total siempre se calcula aquí con los precios de la base. El que envía el navegador solo sirve
+    // para avisar si un precio cambió mientras el cliente compraba.
+    const visto = int(req, 'total');
+    if (visto !== null && visto !== total) throw HttpError.conflict('El precio de tu pedido cambió. Revisa el nuevo total y confirma otra vez.');
+
+    // Sin pasarela de pago integrada: la tarjeta se simula como pagada, y solo existe en desarrollo (ver config).
     // Transferencia y efectivo quedan pendientes hasta que un admin confirme el pago.
     const estado = metodoPago === 'tarjeta' ? 'pagado' : 'pendiente';
     const order = await one(

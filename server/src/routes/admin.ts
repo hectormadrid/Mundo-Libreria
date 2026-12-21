@@ -3,7 +3,8 @@ import { Router, type Request } from 'express';
 import { all, exec, one, transaction, value, type Row } from '../db.js';
 import { float, frontendUrl, HttpError, idParam, int, nullableStr, positiveInt, rawString, send, str } from '../http.js';
 import { orderStatusTemplate, sendMail } from '../mail.js';
-import { hashPassword, requireAdmin } from '../auth.js';
+import { closeSessions, hashPassword, requireAdmin, verifyAdmin, verifyPassword } from '../auth.js';
+import { beginAttempt } from '../throttle.js';
 import { isEmail, isPhone, isRut, isStrongPassword, PASSWORD_RULE } from '../validation.js';
 import { deleteProductImage, imageUpload, imageUrl, storeProductImage } from '../uploads.js';
 import { formatOrder, formatProfile, orderItems } from './account.js';
@@ -13,10 +14,7 @@ import { updateSettings } from './settings.js';
 export const adminRouter = Router();
 
 // Todas las rutas de este router requieren una sesión de administrador.
-adminRouter.use((req, _res, next) => {
-  requireAdmin(req);
-  next();
-});
+adminRouter.use(verifyAdmin);
 
 // ---------------------------------------------------------------- Dashboard y configuración
 
@@ -77,7 +75,9 @@ async function validatedProduct(req: Request) {
   if (!nombre) throw HttpError.badRequest('El nombre es obligatorio.');
   if (nombre.length > 100) throw HttpError.badRequest('El nombre no puede superar los 100 caracteres.');
   if (precio === null || precio < 0 || !Number.isInteger(precio)) throw HttpError.badRequest('El precio debe ser un número entero de pesos, mayor o igual a 0.');
-  if (stock === null || stock < 0) throw HttpError.badRequest('El stock debe ser un número entero mayor o igual a 0.');
+  if (precio > 100_000_000) throw HttpError.badRequest('El precio es demasiado alto.');
+  if (str(req, 'descripcion').length > 5000) throw HttpError.badRequest('La descripción no puede superar los 5000 caracteres.');
+  if (stock === null || stock < 0 || stock > 1_000_000) throw HttpError.badRequest('El stock debe ser un número entero entre 0 y 1.000.000.');
   if ((marca?.length ?? 0) > 100 || (color?.length ?? 0) > 50 || (codigoBarras?.length ?? 0) > 50) {
     throw HttpError.badRequest('Marca, color o código de barras son demasiado largos.');
   }
@@ -168,7 +168,7 @@ adminRouter.patch('/products/status', async (req, res) => {
   const estado = str(req, 'estado').toLowerCase();
   const ids = (req.body ?? {}).ids;
   if (!['activo', 'inactivo'].includes(estado)) throw HttpError.badRequest('Estado no válido.');
-  if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every((id) => Number.isInteger(id) && id > 0)) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every((id) => Number.isInteger(id) && id > 0 && id <= 2_147_483_647)) {
     throw HttpError.badRequest('Selecciona al menos un producto.');
   }
   const actualizados = await exec('UPDATE productos SET activo = $1 WHERE id = ANY($2::int[])', [estado === 'activo', ids]);
@@ -343,6 +343,7 @@ adminRouter.delete('/users/:id', async (req, res) => {
     throw HttpError.conflict('El usuario tiene pedidos registrados y no se puede eliminar.');
   }
   await exec('DELETE FROM clientes WHERE id = $1', [id]);
+  await closeSessions('userId', id);
   send(res, { id });
 });
 
@@ -465,6 +466,22 @@ adminRouter.post('/admins', async (req, res) => {
   send(res, admin, 201);
 });
 
+/** Cada administrador cambia su propia contraseña; las demás sesiones de su cuenta se cierran. */
+adminRouter.put('/password', async (req, res) => {
+  const id = requireAdmin(req);
+  const nueva = rawString(req, 'nueva');
+  if (!isStrongPassword(nueva)) throw HttpError.badRequest(PASSWORD_RULE);
+
+  const attempt = beginAttempt(req, 'password-admin', String(id));
+  const hash = await value<string>('SELECT password_hash FROM administradores WHERE id = $1', [id]);
+  if (!hash || !(await verifyPassword(rawString(req, 'actual'), hash))) throw HttpError.badRequest('La contraseña actual no es correcta.');
+  attempt.success();
+
+  await exec('UPDATE administradores SET password_hash = $1 WHERE id = $2', [await hashPassword(nueva), id]);
+  await closeSessions('adminId', id, req.sessionID);
+  send(res, { message: 'Tu contraseña se actualizó correctamente.' });
+});
+
 adminRouter.delete('/admins/:id', async (req, res) => {
   const id = idParam(req);
   if (id === requireAdmin(req)) throw HttpError.conflict('No puedes eliminar tu propia cuenta de administrador.');
@@ -478,5 +495,6 @@ adminRouter.delete('/admins/:id', async (req, res) => {
       throw HttpError.notFound('Administrador no encontrado.');
     }
   });
+  await closeSessions('adminId', id);
   send(res, { id });
 });

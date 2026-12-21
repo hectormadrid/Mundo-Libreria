@@ -82,20 +82,13 @@ npm test
 
 Las pruebas levantan un PostgreSQL en memoria ([PGlite](https://pglite.dev)) con `database/schema.sql`: no necesitan instalar nada ni tocan el proyecto de Supabase.
 
-## Migrar datos desde la versión PHP/MySQL
+## Imágenes de la versión antigua
 
-1. Con el MySQL antiguo encendido, genera el SQL de los datos:
-   ```bash
-   npm run exportar-mysql --prefix server -- datos.sql
-   ```
-   (Conexión: variables `MYSQL_HOST`, `MYSQL_USER`, `MYSQL_PASS`, `MYSQL_DB`; por defecto el MySQL de XAMPP.)
-2. Ejecuta `datos.sql` en el SQL Editor de Supabase, sobre una base recién creada con `schema.sql`. Bórralo después: contiene los hashes de las contraseñas.
-3. Sube las imágenes de `public/uploads/productos` al bucket:
-   ```bash
-   npm run subir-imagenes --prefix server
-   ```
+Para subir las imágenes de `public/uploads/productos` al bucket de Supabase:
 
-Las contraseñas existentes siguen funcionando: el servidor acepta los hashes creados por PHP.
+```bash
+npm run subir-imagenes --prefix server
+```
 
 ## Despliegue
 
@@ -104,12 +97,24 @@ Las contraseñas existentes siguen funcionando: el servidor acepta los hashes cr
 3. En el `.env` de producción define:
    - `NODE_ENV=production`
    - `SESSION_SECRET` con al menos 32 caracteres aleatorios
-   - `APP_URL` con la dirección pública de la tienda
+   - `APP_URL` con la dirección pública de la tienda, con `https://`
    - los datos SMTP para enviar correos
    - `TRUST_PROXY=1` si el servidor está detrás de un proxy (lo habitual en cPanel y Nginx)
-4. Usa HTTPS: con él, la cookie de sesión se marca automáticamente como segura.
+4. HTTPS es obligatorio: las visitas por `http://` se redirigen a `APP_URL`, y sin HTTPS no se puede iniciar sesión.
+5. No publiques la carpeta del proyecto con Apache. El `.htaccess` de la raíz lo impide; no lo borres si el proyecto está dentro de `htdocs`.
 
 Las sesiones se guardan en la tabla `sesiones` de la base de datos, así que sobreviven a los reinicios.
+
+### Protecciones del servidor
+
+- Contraseñas con bcrypt (costo 12). Cambiarla o restablecerla cierra las demás sesiones de la cuenta.
+- Sesiones de 7 días para clientes y 8 horas para administradores, con cookie `HttpOnly`, `SameSite=Lax` y, en producción, `Secure` y `__Host-`.
+- Token CSRF y mismo origen en todo lo que modifica datos; sin CORS para otros sitios.
+- Límites por IP: 300 peticiones por minuto a la API, y topes propios para inicio de sesión, registro, recuperación, contacto y pedidos (`server/src/throttle.ts`). Se guardan en memoria: sirven para un solo proceso de Node.
+- Cabeceras de seguridad y política de contenido en `server/src/security.ts`. Si agregas un servicio externo (pasarela, analítica, videos), hay que autorizarlo ahí.
+- En producción no existe el pago con tarjeta simulado (`paymentMethods` en `server/src/config.ts`).
+
+Las pruebas de ataque están en `server/test/security.test.ts` y `server/test/production.test.ts`.
 
 ### Seguridad de la base de datos
 
@@ -141,7 +146,7 @@ Las peticiones que modifican datos requieren la cabecera `X-CSRF-Token`, que se 
 | PUT | `/profile/password` | Cambiar la contraseña `{ actual, nueva }` (verifica la actual; 5 intentos fallidos cada 15 min) |
 | GET, POST | `/orders` | Pedidos del cliente (con hasta 3 fotos de sus productos) / crear pedido desde el carrito |
 | GET | `/orders/{id}` | Detalle de un pedido propio, con su seguimiento (estados y fechas) |
-| GET | `/settings` | Datos públicos de la tienda: contacto, redes, horarios y datos de transferencia |
+| GET | `/settings` | Datos de la tienda: contacto, redes, horarios y medios de pago. Los datos de transferencia solo se incluyen con sesión iniciada |
 | POST | `/contact` | Formulario de contacto `{ nombre, correo, telefono?, mensaje }`: envía el mensaje al correo de la tienda (o a `SMTP_USER`); máximo 5 por IP cada 15 minutos |
 | GET | `/admin/dashboard?dias=7\|30\|90\|365` | Indicadores con comparación al período anterior, serie de ventas, ranking de productos, ventas por categoría y alertas |
 | GET | `/admin/counts` | Pendientes para el menú: pagos por confirmar, pedidos por enviar, stock bajo |
@@ -156,7 +161,8 @@ Las peticiones que modifican datos requieren la cabecera `X-CSRF-Token`, que se 
 | GET, PUT, DELETE | `/admin/users`, `/admin/users/{id}` | Clientes con totales; `GET /admin/users/{id}` es la ficha con sus pedidos |
 | GET, POST, PUT, DELETE | `/admin/categories[/{id}]`, `/admin/families[/{id}]` | Categorías y familias |
 | GET, POST, DELETE | `/admin/admins[/{id}]` | Administradores |
+| PUT | `/admin/password` | Cambiar la contraseña propia de administrador `{ actual, nueva }` |
 
 ## Pendiente
 
-- **Pasarela de pago real:** el pago con tarjeta está simulado (el pedido se marca como pagado sin cobrar). Para producción hay que integrar Webpay, Mercado Pago o Flow.
+- **Pasarela de pago real:** el pago con tarjeta está simulado y solo aparece en desarrollo; en producción se ofrecen transferencia y efectivo. Para producción hay que integrar Webpay, Mercado Pago o Flow.
